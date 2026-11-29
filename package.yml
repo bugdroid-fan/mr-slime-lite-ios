@@ -1,0 +1,98 @@
+name: Compile Mr Slime Lite with Icon
+on: [workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Initialize Capacitor App
+        run: |
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6
+          npx cap init "Mr Slime Lite" "com.physicalgoldfish.mrslimelite" --web-dir=www
+          
+          # Extract game contents
+          mkdir -p www
+          unzip -o *.zip -d www
+          
+          # Safely flatten ANY nested folder (handles spaces, question marks, and funny names)
+          for dir in www/*/; do
+            if [ -d "$dir" ] && [ -f "$dir/index.html" ]; then
+              mv "$dir"* www/
+              rmdir "$dir"
+            fi
+          done
+          
+          # Install and add the iOS platform target
+          npm install @capacitor/ios@6
+          npx cap add ios
+
+      - name: Hard Manual Override of App Icons
+        run: |
+          # 1. Locate your icon from the extracted bundle (Prioritizes GDevelop format)
+          cd www
+          ICON_FILE=$(find . -maxdepth 1 -name "ios-icon-1024.png" -o -name "ios-icon*.png" -o -name "*icon*.png" -o -name "*Icon*.png" | head -n 1)
+          
+          if [ -z "$ICON_FILE" ]; then
+            # Fallback to any PNG if explicit icon names aren't found
+            ICON_FILE=$(find . -maxdepth 1 -name "*.png" ! -name "loading-logo.png" | head -n 1)
+          fi
+          
+          echo "Targeting icon file: $ICON_FILE"
+          cd ..
+          
+          # 2. Define the path where Capacitor hides the default app icon templates
+          TARGET_DIR="ios/App/App/Assets.xcassets/AppIcon.appiconset"
+          
+          # 3. Use sips to scale your icon perfectly
+          sips -z 20 20   "www/$ICON_FILE" --out "$TARGET_DIR/AppIcon-20x20@1x.png"
+          sips -z 40 40   "www/$ICON_FILE" --out "$TARGET_DIR/AppIcon-20x20@2x.png"
+          sips -z 60 60   "www/$ICON_FILE" --out "$TARGET_DIR/AppIcon-20x20@3x.png"
+          sips -z 29 29   "www/$ICON_FILE" --out "$TARGET_DIR/AppIcon-29x29@1x.png"
+          sips -z 58 58   "www/$ICON_FILE" --out "$TARGET_DIR/AppIcon-29x29@2x.png"
+          sips -z 87 87   "www/$ICON_FILE" --out "$TARGET_DIR/AppIcon-29x29@3x.png"
+          sips -z 40 40   "www/$ICON_FILE" --out "$TARGET_DIR/AppIcon-40x40@1x.png"
+          sips -z 80 80   "www/$ICON_FILE" --out "$TARGET_DIR/AppIcon-40x40@2x.png"
+          sips -z 120 120 "www/$ICON_FILE" --out "$TARGET_DIR/AppIcon-40x40@3x.png"
+          sips -z 120 120 "www/$ICON_FILE" --out "$TARGET_DIR/AppIcon-60x60@2x.png"
+          sips -z 180 180 "www/$ICON_FILE" --out "$TARGET_DIR/AppIcon-60x60@3x.png"
+          sips -z 76 76   "www/$ICON_FILE" --out "$TARGET_DIR/AppIcon-76x76@1x.png"
+          sips -z 152 152 "www/$ICON_FILE" --out "$TARGET_DIR/AppIcon-76x76@2x.png"
+          sips -z 167 167 "www/$ICON_FILE" --out "$TARGET_DIR/AppIcon-83.5x83.5@2x.png"
+          sips -z 1024 1024 "www/$ICON_FILE" --out "$TARGET_DIR/AppIcon-512x512@2x.png"
+
+      - name: Sync iOS Workspace Data
+        run: npx cap sync ios
+
+      - name: Compile Xcode Workspace
+        run: |
+          xcodebuild -workspace ios/App/App.xcworkspace \
+                     -scheme App \
+                     -sdk iphoneos \
+                     -configuration Debug \
+                     CODE_SIGNING_ALLOWED=NO \
+                     CODE_SIGNING_REQUIRED=NO \
+                     clean build
+
+      - name: Package App Bundle into IPA
+        run: |
+          mkdir -p Package/Payload
+          BUILD_PATH=$(find ~/Library/Developer/Xcode/DerivedData -name "App.app" -type d | head -n 1)
+          cp -r "$BUILD_PATH" Package/Payload/
+          cd Package
+          zip -r MrSlimeLite.ipa Payload
+          mv MrSlimeLite.ipa ../
+
+      - name: Export Ready IPA File
+        uses: actions/upload-artifact@v4
+        with:
+          name: mr-slime-lite-ipa
+          path: MrSlimeLite.ipa
